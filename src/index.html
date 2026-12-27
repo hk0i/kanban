@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kanban</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#111418);--col:light-dark(#eceef2,#1a1e24);--card:light-dark(#fff,#232830);--ink:light-dark(#16181c,#e6e8eb);--mute:light-dark(#5d6570,#99a1ac);--line:light-dark(#d5d9df,#2e343d);--warn:#d9480f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;margin:0 auto 0 0}
+select,input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+#errors{color:var(--warn);padding:0 16px}
+.board{overflow-x:auto;padding:12px 16px}
+.lane{margin-bottom:18px}
+.lane h2{font-size:14px;margin:0 0 6px;color:var(--mute)}
+.cols{display:grid;grid-template-columns:repeat(var(--n),minmax(220px,1fr));gap:10px}
+.col{background:var(--col);border-radius:8px;padding:8px;min-height:60px}
+.col h3{font-size:13px;margin:0 0 8px;color:var(--mute);text-transform:capitalize}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:6px;padding:8px;margin-bottom:8px}
+.card b{display:block}
+.meta{color:var(--mute);font-size:12px;margin-top:4px;overflow-wrap:anywhere}
+.chip{display:inline-block;font-size:12px;padding:1px 7px;border-radius:10px;margin:4px 4px 0 0;background:var(--line)}
+.chip.type{background:var(--c);color:#fff}
+.blocked{color:var(--warn);font-size:12px;font-weight:600;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Kanban</h1>
+  <label>Lanes <select id="group"><option value="track">track</option><option value="assignee">assignee</option><option value="kind">type</option><option value="">none</option></select></label>
+  <label>Type <select id="type"><option value="">all</option></select></label>
+  <input id="tag" placeholder="Filter tag or text">
+</header>
+<div id="errors"></div>
+<main class="board" id="board"></main>
+<script>
+{
+  const COLORS = { feature: '#2b8a3e', enhancement: '#1971c2', bug: '#e03131', task: '#5f3dc4', spike: '#e8590c', docs: '#0c8599', chore: '#868e96' };
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let data = null, last = '', groupSet = false;
+
+  function card(t, done) {
+    const waiting = t.depends_on.filter(d => !done.has(d));
+    return `<div class="card" style="--c:${COLORS[t.kind] || '#868e96'}">
+      <b>${esc(t.id)} ${esc(t.title)}</b>
+      <span class="chip type">${esc(t.kind || 'task')}</span>${t.tags.map(g => `<span class="chip">${esc(g)}</span>`).join('')}
+      ${waiting.length && t.status !== 'done' ? `<div class="blocked">blocked by ${waiting.map(esc).join(', ')}</div>` : ''}
+      <div class="meta">${[t.assignee, t.branch, t.file].filter(Boolean).map(esc).join(' · ')}</div></div>`;
+  }
+
+  function render() {
+    if (!data) return;
+    const { board, tasks, errors } = data;
+    $('title').textContent = board.title;
+    document.title = board.title + ' · kanban';
+    if (!groupSet) { $('group').value = board.group_by === 'type' ? 'kind' : board.group_by; groupSet = true; }
+    const types = $('type');
+    if (types.options.length === 1) types.innerHTML += board.types.map(t => `<option>${esc(t)}</option>`).join('');
+    $('errors').textContent = errors.join(' · ');
+
+    const type = types.value, q = $('tag').value.trim().toLowerCase(), group = $('group').value;
+    const done = new Set(tasks.filter(t => t.status === 'done').map(t => t.id));
+    const shown = tasks.filter(t => (!type || t.kind === type) &&
+      (!q || [t.title, t.id, ...t.tags].some(v => String(v).toLowerCase().includes(q))));
+    const lanes = [...new Set(shown.map(t => group ? t[group] || '—' : ''))].sort();
+    const statuses = board.statuses;
+
+    $('board').innerHTML = lanes.map(lane => `<section class="lane">${group ? `<h2>${esc(lane)}</h2>` : ''}
+      <div class="cols" style="--n:${statuses.length}">${statuses.map(s => `<div class="col"><h3>${esc(s)}</h3>
+        ${shown.filter(t => t.status === s && (!group || (t[group] || '—') === lane)).map(t => card(t, done)).join('')}</div>`).join('')}
+      </div></section>`).join('') || '<p>No tasks.</p>';
+  }
+
+  async function poll() {
+    try {
+      const text = await (await fetch('/api/tasks')).text();
+      if (text !== last) { last = text; data = JSON.parse(text); render(); }
+    } catch { $('errors').textContent = 'kanban server not reachable'; }
+  }
+
+  for (const id of ['group', 'type', 'tag']) $(id).addEventListener('input', render);
+  poll();
+  setInterval(poll, 2000);
+}
+</script>
+</body>
+</html>
