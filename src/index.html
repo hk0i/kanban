@@ -48,7 +48,8 @@ select,input{font:inherit;font-size:16px;padding:6px 8px;border:1px solid var(--
       <b>${esc(t.id)} ${esc(t.title)}</b>
       <span class="chip type">${esc(t.kind || 'task')}</span>${t.tags.map(g => `<span class="chip">${esc(g)}</span>`).join('')}
       ${waiting.length && t.status !== 'done' ? `<div class="blocked">blocked by ${waiting.map(esc).join(', ')}</div>` : ''}
-      <div class="meta">${[t.assignee, t.branch, t.file].filter(Boolean).map(esc).join(' · ')}</div></div>`;
+      <div class="meta">${[t.assignee, t.branch, t.file].filter(Boolean).map(esc).join(' · ')}</div>
+      ${t.worktree_branch ? `<div class="meta">worktree: ${esc(t.worktree_branch)}</div>` : ''}</div>`;
   }
 
   function render() {
