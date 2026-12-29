@@ -1,13 +1,13 @@
 mod tasks;
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tiny_http::{Header, Response, Server};
 
 const PAGE: &str = include_str!("index.html");
-const USAGE: &str = "usage: kanban serve [--dir <tasks dir>] [--port <port>]";
+const USAGE: &str = "usage: kanban serve [--dir <project dir>] [--port <port>]";
 
-/// Optional `kanban.toml` in the directory where `kanban serve` runs.
+/// Optional `kanban.toml` in the project dir.
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Board {
@@ -37,21 +37,30 @@ impl Default for Board {
 }
 
 fn main() {
-    let mut board: Board = std::fs::read_to_string("kanban.toml")
-        .map(|t| toml::from_str(&t).unwrap_or_else(|e| exit(&format!("kanban.toml: {e}"))))
-        .unwrap_or_default();
-
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some("serve") {
         exit(USAGE);
     }
+    let mut project = PathBuf::from(".");
+    let mut port = None;
     while let Some(flag) = args.next() {
         let value = args.next().unwrap_or_else(|| exit(USAGE));
         match flag.as_str() {
-            "--dir" => board.tasks_dir = value.into(),
-            "--port" => board.port = value.parse().unwrap_or_else(|_| exit(USAGE)),
+            "--dir" => project = value.into(),
+            "--port" => port = Some(value.parse().unwrap_or_else(|_| exit(USAGE))),
             _ => exit(USAGE),
         }
+    }
+
+    let mut board: Board = std::fs::read_to_string(project.join("kanban.toml"))
+        .map(|t| toml::from_str(&t).unwrap_or_else(|e| exit(&format!("kanban.toml: {e}"))))
+        .unwrap_or_default();
+    board.tasks_dir = resolve(&project, &board.tasks_dir);
+    if let Some(port) = port {
+        board.port = port;
+    }
+    if !board.tasks_dir.is_dir() {
+        exit(&format!("kanban: tasks dir not found: {}", board.tasks_dir.display()));
     }
 
     let addr = format!("127.0.0.1:{}", board.port);
@@ -72,7 +81,23 @@ fn main() {
     }
 }
 
+/// Joins a relative `tasks_dir` onto the project root; absolute paths pass through.
+fn resolve(project: &Path, tasks_dir: &Path) -> PathBuf {
+    project.join(tasks_dir)
+}
+
 fn exit(message: &str) -> ! {
     eprintln!("{message}");
     std::process::exit(2);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_tasks_dir_against_project() {
+        assert_eq!(resolve(Path::new("/p"), Path::new("plans/tasks")), Path::new("/p/plans/tasks"));
+        assert_eq!(resolve(Path::new("/p"), Path::new("/abs/tasks")), Path::new("/abs/tasks"));
+    }
 }
