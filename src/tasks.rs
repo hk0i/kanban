@@ -19,6 +19,28 @@ pub struct Task {
     /// Set from the file name, not the frontmatter.
     #[serde(skip_deserializing)]
     pub file: String,
+    /// Branch of the worktree whose newer status overrides the main checkout.
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
+    pub worktree_branch: String,
+}
+
+const PROGRESS: [&str; 5] = ["todo", "blocked", "doing", "review", "done"];
+
+fn progress(status: &str) -> usize {
+    PROGRESS.iter().position(|s| *s == status).unwrap_or(0)
+}
+
+/// Overlays a worktree's tasks where they are further along, or new.
+pub fn merge(tasks: &mut Vec<Task>, worktree: Vec<Task>, branch: &str) {
+    for t in worktree {
+        let t = Task { worktree_branch: branch.to_string(), ..t };
+        match tasks.iter_mut().find(|m| m.id == t.id) {
+            Some(m) if progress(&t.status) > progress(&m.status) => *m = t,
+            Some(_) => {}
+            None => tasks.push(t),
+        }
+    }
+    tasks.sort_by(|a, b| a.id.cmp(&b.id));
 }
 
 /// Accepts `id: 0007` as well as `id: "0007"`; YAML reads the bare form as a number.
@@ -83,5 +105,14 @@ mod tests {
         assert_eq!(task.kind, "feature");
         assert_eq!(task.depends_on, vec!["2"]);
         assert!(parse("no frontmatter").is_none());
+    }
+
+    #[test]
+    fn merge_keeps_furthest_status() {
+        let t = |id: &str, status: &str| Task { id: id.into(), status: status.into(), ..Default::default() };
+        let mut tasks = vec![t("1", "todo"), t("2", "done"), t("3", "review")];
+        merge(&mut tasks, vec![t("1", "doing"), t("2", "doing"), t("3", "blocked"), t("4", "todo")], "feat/x");
+        let got: Vec<_> = tasks.iter().map(|t| (t.status.as_str(), t.worktree_branch.as_str())).collect();
+        assert_eq!(got, [("doing", "feat/x"), ("done", ""), ("review", ""), ("todo", "feat/x")]);
     }
 }

@@ -70,7 +70,14 @@ fn main() {
     for request in server.incoming_requests() {
         let (body, kind) = match request.url() {
             "/api/tasks" => {
-                let (tasks, errors) = tasks::load(&board.tasks_dir);
+                let (mut tasks, mut errors) = tasks::load(&board.tasks_dir);
+                for (dir, branch) in worktrees(&project, &board.tasks_dir) {
+                    if dir.is_dir() {
+                        let (extra, errs) = tasks::load(&dir);
+                        tasks::merge(&mut tasks, extra, &branch);
+                        errors.extend(errs);
+                    }
+                }
                 let json = serde_json::json!({ "board": &board, "tasks": tasks, "errors": errors });
                 (json.to_string(), "application/json")
             }
@@ -84,6 +91,29 @@ fn main() {
 /// Joins a relative `tasks_dir` onto the project root; absolute paths pass through.
 fn resolve(project: &Path, tasks_dir: &Path) -> PathBuf {
     project.join(tasks_dir)
+}
+
+/// Tasks dirs of linked git worktrees, with their branch; none if git is unavailable.
+fn worktrees(project: &Path, tasks_dir: &Path) -> Vec<(PathBuf, String)> {
+    let Ok(out) = std::process::Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(project)
+        .output()
+    else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut entries = text.split("\n\n").filter_map(|block| {
+        let path = block.lines().find_map(|l| l.strip_prefix("worktree "))?;
+        let branch = block.lines().find_map(|l| l.strip_prefix("branch refs/heads/")).unwrap_or("detached");
+        Some((PathBuf::from(path), branch.to_string()))
+    });
+    let Some((root, _)) = entries.next() else { return Vec::new() };
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let Ok(rel) = canon(tasks_dir).strip_prefix(canon(&root)).map(Path::to_path_buf) else {
+        return Vec::new();
+    };
+    entries.map(|(path, branch)| (path.join(&rel), branch)).collect()
 }
 
 fn exit(message: &str) -> ! {
