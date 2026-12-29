@@ -5,7 +5,7 @@ A local, read-only kanban board for markdown task files. One small binary; works
 ```sh
 cargo install --path ~/code/kanban
 cd your-repo && kanban serve                 # reads plans/tasks, http://127.0.0.1:7878
-kanban serve --dir docs/tasks --port 7900
+kanban serve --dir ~/code/other-repo --port 7900   # --dir is the project folder
 ```
 
 ## Task files
@@ -33,7 +33,7 @@ Cards show "blocked by" while any `depends_on` task is not `done`. The page refr
 
 ## Per-repo settings
 
-Optional `kanban.toml` where you run `kanban serve`:
+Optional `kanban.toml` in the project folder (`--dir`, default: current dir). `tasks_dir` is relative to that folder unless absolute; `kanban serve` exits if it does not exist.
 
 ```toml
 title = "cOWch"
